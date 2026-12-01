@@ -297,6 +297,9 @@ export function useAudit(url: string | null, initialPersona: Persona | null, ini
   // When play() is called but the current chapter has no audio yet,
   // set this flag so the audio swap effect auto-plays once it arrives.
   const pendingPlayRef = useRef(false);
+  // true = walkthrough (auto-advance to the next chapter when one ends);
+  // false = play just the current chapter's clip, then stop.
+  const continuousRef = useRef(true);
   const loadedAuditKeyRef = useRef<string | null>(null);
   // initialAuditId is only valid for the very first fetch (shared link).
   // After that it must NOT be forwarded, or every persona switch will return
@@ -1091,9 +1094,10 @@ export function useAudit(url: string | null, initialPersona: Persona | null, ini
   // handleTimeUpdate is now a no-op — chapter transitions are driven by onEnded
   const handleTimeUpdate = useCallback(() => {}, []);
 
-  const play = useCallback(() => {
+  const play = useCallback((opts?: { continuous?: boolean }) => {
     const el = audioRef.current;
     if (!el) return;
+    continuousRef.current = opts?.continuous ?? true;
     const ch = activeChapterRef.current;
     const src = chapterAudioSrcsRef.current[ch];
     if (!src) {
@@ -1186,6 +1190,12 @@ export function useAudit(url: string | null, initialPersona: Persona | null, ini
     const current = activeChapterRef.current;
     const srcs = chapterAudioSrcsRef.current;
     const isLastChapter = current >= currentAudit.chapters.length - 1;
+
+    // Single-clip playback: stay on this chapter.
+    if (!continuousRef.current) {
+      setPhase("paused");
+      return;
+    }
 
     if (isLastChapter) {
       setPhase("done");

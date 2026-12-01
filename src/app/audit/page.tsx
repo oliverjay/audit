@@ -2,13 +2,13 @@
 
 import { useSearchParams, useRouter } from "next/navigation";
 import { Suspense, useState, useRef, useEffect, useCallback, useMemo } from "react";
-import { motion, AnimatePresence, useDragControls } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 import { TheatrePlayer } from "@/components/ui/theatre-player";
-import { VoiceOrb } from "@/components/ui/voice-orb";
+import { InsightsSidebar } from "@/components/ui/insights-sidebar";
 import { CompletionFlow, type CompletionView } from "@/components/ui/completion-flow";
 import { RedesignModal } from "@/components/ui/redesign-modal";
 import { useAudit, hasCachedAudit, hasCachedAuditWithFullAudio } from "@/hooks/use-audit";
-import { ThumbsUp, Share2 } from "lucide-react";
+import { Share2 } from "lucide-react";
 import { useActionPlan } from "@/hooks/use-action-plan";
 import { ActionPlan } from "@/components/ui/action-plan";
 import type { Persona } from "@/lib/config";
@@ -325,12 +325,10 @@ function AuditContent() {
     error,
     voiceFailed,
     voiceReady,
-    audioRestoreDone,
     persona,
     play,
     pause,
     seekToChapter,
-    nextChapter,
     handleTimeUpdate,
     handleEnded,
     changePersona,
@@ -373,15 +371,11 @@ function AuditContent() {
     return set;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url, persona, voiceReady, audit, chapterAudioSrcs]);
-  const [userHasPlayed, setUserHasPlayed] = useState(false);
-  const showPlayPrompt = voiceReady && !isPlaying && (phase === "ready" || phase === "paused") && !userHasPlayed;
-  console.log("[play-prompt]", { showPlayPrompt, voiceReady, isPlaying, phase, userHasPlayed, stage });
+  // Voiceover is opt-in: "walkthrough" plays every insight in turn,
+  // "single" plays one insight's clip and stops.
+  const [listenMode, setListenMode] = useState<"walkthrough" | "single">("walkthrough");
   const isMutedRef = useRef(isMuted);
   isMutedRef.current = isMuted;
-  const activeChapterPageRef = useRef(activeChapter);
-  activeChapterPageRef.current = activeChapter;
-  const chapterAudioSrcsRef = useRef(chapterAudioSrcs);
-  chapterAudioSrcsRef.current = chapterAudioSrcs;
   // Tracks whether the current pause was caused by muting (so unmuting can resume)
   const pausedByMuteRef = useRef(false);
 
@@ -426,63 +420,21 @@ function AuditContent() {
     }
   }, [stage, hasScreenshot]);
 
-  const voiceGate = voiceReady || voiceFailed;
-
-  // scanning -> active when audit data AND first audio are ready
+  // loading/scanning -> active as soon as the text audit arrives.
+  // The voiceover is optional and never holds up the page.
   useEffect(() => {
-    if (stage === "scanning" && hasAudit && voiceGate) {
+    if ((stage === "loading" || stage === "scanning") && hasAudit) {
       setStage("active");
     }
-  }, [stage, hasAudit, voiceGate]);
+  }, [stage, hasAudit]);
 
-  // Cache hit: both arrive at once — go straight to active (screenshot present)
-  useEffect(() => {
-    if (stage === "loading" && hasAudit && hasScreenshot && voiceGate) {
-      setStage("active");
-    }
-  }, [stage, hasAudit, hasScreenshot, voiceGate]);
-
-  // Cache hit with no screenshot — still need to transition out of loading.
-  // Without this, stage stays "loading" forever and the UI shows a blank screen.
-  useEffect(() => {
-    if (stage === "loading" && hasAudit && !hasScreenshot && voiceGate) {
-      setStage("active");
-    }
-  }, [stage, hasAudit, hasScreenshot, voiceGate]);
-
-  // Auto-play audio when it becomes ready (if not muted).
-  const autoPlayedRef = useRef(false);
-  useEffect(() => {
-    if (voiceReady && !autoPlayedRef.current && stage === "active" && !isMuted) {
-      autoPlayedRef.current = true;
-      play();
-    }
-  }, [voiceReady, stage, isMuted, play]);
-
-  // Listen for the native "playing" event on the audio element.
-  // This only fires when audio actually starts playing — never when the
-  // browser blocks autoplay. This is the single reliable way to know
-  // playback succeeded, so we use it to hide the play prompt.
-  useEffect(() => {
-    const el = audioRef.current;
-    if (!el) return;
-    function onPlaying() { setUserHasPlayed(true); }
-    el.addEventListener("playing", onPlaying);
-    return () => el.removeEventListener("playing", onPlaying);
-  }, [audioRef]);
-
-  // Reset flags on persona switch / new URL so autoplay re-fires and
-  // the play-prompt is eligible to appear again for the new persona.
-  useEffect(() => {
-    if (phase === "loading") {
-      autoPlayedRef.current = false;
-      setUserHasPlayed(false);
-    }
-  }, [phase]);
+  // Latest keyboard actions — assigned below, once the handlers exist.
+  const keyActionsRef = useRef<{ togglePlay: () => void; step: (delta: number) => void } | null>(null);
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA") return;
       if (e.key === "Escape") {
         if (completionOpen) {
@@ -498,30 +450,18 @@ function AuditContent() {
       if (completionOpen) return;
       if (stage !== "active") return;
       if (e.key === " ") {
+        // Let focused buttons handle their own space press
+        if (tag === "BUTTON" || target?.getAttribute("role") === "button") return;
         e.preventDefault();
-        if (voiceReady) {
-          if (isPlaying) pause();
-          else { setUserHasPlayed(true); play(); }
-        }
+        keyActionsRef.current?.togglePlay();
       }
       if (e.key === "ArrowLeft") {
         e.preventDefault();
-        const cur = activeChapterPageRef.current;
-        const canNav = isMutedRef.current || audioWaitExpiredRef.current || audioRestoreDoneRef.current || !!chapterAudioSrcsRef.current[cur - 1];
-        if (cur > 0 && canNav) {
-          seekToChapter(cur - 1);
-          if (!isMutedRef.current && chapterAudioSrcsRef.current[cur - 1]) play();
-        }
+        keyActionsRef.current?.step(-1);
       }
       if (e.key === "ArrowRight") {
         e.preventDefault();
-        const cur = activeChapterPageRef.current;
-        const total = audit?.chapters?.length ?? 0;
-        const canNav = isMutedRef.current || audioWaitExpiredRef.current || audioRestoreDoneRef.current || !!chapterAudioSrcsRef.current[cur + 1];
-        if (cur < total - 1 && canNav) {
-          seekToChapter(cur + 1);
-          if (!isMutedRef.current && chapterAudioSrcsRef.current[cur + 1]) play();
-        }
+        keyActionsRef.current?.step(1);
       }
       if (e.key === "m") {
         const newMuted = !isMutedRef.current;
@@ -535,24 +475,23 @@ function AuditContent() {
         }
       }
     },
-    [
-      completionOpen,
-      actionPlanOpen,
-      audit,
-      stage,
-      isPlaying,
-      voiceReady,
-      play,
-      pause,
-      seekToChapter,
-      audioRef,
-    ]
+    [completionOpen, actionPlanOpen, stage, pause, audioRef]
   );
 
   useEffect(() => {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleKeyDown]);
+
+  // Keep playback rate in sync when audio elements change
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.playbackRate = playbackRate;
+  }, [chapterAudioSrcs, activeChapter, playbackRate, audioRef]);
+
+  // Sync mute state to audio element
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.muted = isMuted;
+  }, [isMuted, chapterAudioSrcs, activeChapter, audioRef]);
 
   // Auto-open completion flow when audit finishes; close overlays when reset
   useEffect(() => {
@@ -658,7 +597,6 @@ function AuditContent() {
     );
   }
 
-  const currentChapter = audit?.chapters[activeChapter];
   const totalChapters = audit?.chapters.length ?? 0;
   const emptyAudit = {
     summary: "",
@@ -669,40 +607,39 @@ function AuditContent() {
     stats: [],
   };
 
-  function togglePlay() {
-    if (!voiceReady) return;
-    if (isPlaying) {
-      track("Playback Paused", { chapter: activeChapter, persona: persona! });
-      pause();
-    } else {
-      track("Playback Started", { chapter: activeChapter, persona: persona! });
-      if (isMuted) {
-        setIsMuted(false);
-        saveMutePref(false);
-        if (audioRef.current) audioRef.current.muted = false;
-        pausedByMuteRef.current = false;
-      }
-      setUserHasPlayed(true);
-      play();
-    }
+  function unmuteForPlayback() {
+    if (!isMuted) return;
+    setIsMuted(false);
+    saveMutePref(false);
+    if (audioRef.current) audioRef.current.muted = false;
+    pausedByMuteRef.current = false;
   }
 
-  function toggleMute() {
-    const newMuted = !isMuted;
-    track("Mute Toggled", { muted: newMuted, persona: persona! });
-    setIsMuted(newMuted);
-    saveMutePref(newMuted);
-    if (audioRef.current) audioRef.current.muted = newMuted;
-    if (newMuted && isPlaying) {
-      pausedByMuteRef.current = true;
-      pause();
-    } else if (!newMuted && pausedByMuteRef.current && voiceReady) {
-      pausedByMuteRef.current = false;
-      setUserHasPlayed(true);
-      play();
-    } else {
-      pausedByMuteRef.current = false;
-    }
+  /** Start the voiceover at `index`. "walkthrough" continues to the next insight. */
+  function startVoiceover(index: number, mode: "walkthrough" | "single") {
+    if (voiceFailed) return;
+    track("Playback Started", { chapter: index, persona: persona!, mode });
+    unmuteForPlayback();
+    if (index !== activeChapter) seekToChapter(index);
+    setListenMode(mode);
+    play({ continuous: mode === "walkthrough" });
+  }
+
+  function pauseVoiceover() {
+    track("Playback Paused", { chapter: activeChapter, persona: persona! });
+    pause();
+  }
+
+  /** Per-insight play button: plays just that insight's clip. */
+  function handlePlayChapter(index: number) {
+    if (isPlaying && index === activeChapter) pauseVoiceover();
+    else startVoiceover(index, "single");
+  }
+
+  /** "Listen to walkthrough": plays from the selected insight onwards. */
+  function handlePlayWalkthrough() {
+    if (isPlaying && listenMode === "walkthrough") pauseVoiceover();
+    else startVoiceover(activeChapter, "walkthrough");
   }
 
   function cycleSpeed() {
@@ -713,80 +650,25 @@ function AuditContent() {
     if (audioRef.current) audioRef.current.playbackRate = next;
   }
 
-  // Keep playback rate in sync when audio elements change
-  useEffect(() => {
-    if (audioRef.current) audioRef.current.playbackRate = playbackRate;
-  }, [chapterAudioSrcs, activeChapter, playbackRate, audioRef]);
+  const chapterHasAudio = (index: number) => !!chapterAudioSrcs[index];
 
-  // Sync mute state to audio element
-  useEffect(() => {
-    if (audioRef.current) audioRef.current.muted = isMuted;
-  }, [isMuted, chapterAudioSrcs, activeChapter, audioRef]);
-
-  // After 5s of waiting for the next chapter's audio, allow skipping ahead
-  const [audioWaitExpired, setAudioWaitExpired] = useState(false);
-  const audioWaitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const nextChapterIndex = activeChapter + 1;
-  const nextChapterNeedsWait =
-    !isPlaying &&
-    phase === "paused" &&
-    nextChapterIndex < totalChapters &&
-    !chapterAudioSrcs[nextChapterIndex] &&
-    !voiceFailed &&
-    !isMuted;
-
-  useEffect(() => {
-    if (nextChapterNeedsWait && !audioWaitExpired) {
-      audioWaitTimerRef.current = setTimeout(() => setAudioWaitExpired(true), 5000);
-      return () => { if (audioWaitTimerRef.current) clearTimeout(audioWaitTimerRef.current); };
-    }
-    if (!nextChapterNeedsWait) setAudioWaitExpired(false);
-  }, [nextChapterNeedsWait, audioWaitExpired]);
-
-  const audioWaitExpiredRef = useRef(audioWaitExpired);
-  audioWaitExpiredRef.current = audioWaitExpired;
-  const audioRestoreDoneRef = useRef(audioRestoreDone);
-  audioRestoreDoneRef.current = audioRestoreDone;
-
-  const chapterHasAudio = useCallback(
-    (index: number) => {
-      if (!!chapterAudioSrcs[index]) return true;
-      if (voiceFailed || isMuted || audioWaitExpired) return true;
-      // If audio restore already finished and this chapter still has no audio,
-      // it won't arrive — allow immediate navigation without waiting 5s.
-      if (audioRestoreDone) return true;
-      return false;
-    },
-    [chapterAudioSrcs, voiceFailed, isMuted, audioWaitExpired, audioRestoreDone]
-  );
-
-  function handleNavigateChapter(index: number) {
-    if (!chapterHasAudio(index)) return;
+  /** Select an insight. Reading never waits for audio; if a voiceover is
+   *  already playing, it carries on with the newly selected insight. */
+  function handleSelectChapter(index: number) {
+    if (!audit || index < 0 || index >= totalChapters || index === activeChapter) return;
     track("Chapter Navigated", { chapter: index, total: totalChapters, persona: persona! });
     seekToChapter(index);
-    if (voiceReady && !isMuted && chapterAudioSrcs[index]) {
-      play();
-    }
+    if (isPlaying) play({ continuous: listenMode === "walkthrough" });
   }
 
-  function handleNext() {
-    if (!audit) return;
-    if (activeChapter === totalChapters - 1) {
-      openCompletion();
-      return;
-    }
-    const next = Math.min(activeChapter + 1, totalChapters - 1);
-    handleNavigateChapter(next);
-  }
-
-  function handlePrev() {
-    if (!audit || activeChapter === 0) return;
-    handleNavigateChapter(activeChapter - 1);
-  }
-
-  const panelConstraintsRef = useRef<HTMLDivElement>(null);
-  const panelDragControls = useDragControls();
+  keyActionsRef.current = {
+    togglePlay: () => {
+      if (!audit || voiceFailed) return;
+      if (isPlaying) pauseVoiceover();
+      else startVoiceover(activeChapter, "walkthrough");
+    },
+    step: (delta: number) => handleSelectChapter(activeChapter + delta),
+  };
 
   const isActive = stage === "active";
   const isScanning = stage === "scanning";
@@ -795,7 +677,7 @@ function AuditContent() {
     hasScreenshot && (isScanning || isActive);
 
   return (
-    <div ref={panelConstraintsRef} className="flex h-dvh flex-col overflow-hidden bg-neutral-950" style={{ overscrollBehavior: "none" }}>
+    <div className="flex h-dvh flex-col overflow-hidden bg-neutral-950" style={{ overscrollBehavior: "none" }}>
       {/* Hidden audio — per-chapter voiceover */}
       <audio
         ref={audioRef}
@@ -931,7 +813,7 @@ function AuditContent() {
                 </button>
               )}
               {/* AI Redesign button hidden — press 'r' to open */}
-              {isActive && hasAudit && phase === "done" && (
+              {isActive && hasAudit && (
                 <button
                   onClick={() => openCompletion()}
                   className="flex cursor-pointer items-center gap-1.5 rounded-full bg-orange-500 px-4 py-2 text-[13px] font-semibold text-white transition-all hover:bg-orange-400 hover:scale-[1.02] active:scale-[0.98] sm:px-5"
@@ -949,8 +831,9 @@ function AuditContent() {
         )}
       </AnimatePresence>
 
-      {/* ─── Main area ─── */}
-      <div className="relative flex-1 overflow-hidden">
+      {/* ─── Main area: screenshot + insights sidebar (stacked on mobile) ─── */}
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <div className="relative min-h-0 flex-1 overflow-hidden">
         {/* Screenshot layer */}
         {showScreenshot && (
           <div className="absolute inset-0">
@@ -1168,240 +1051,35 @@ function AuditContent() {
           )}
         </AnimatePresence>
 
-        {/* ─── ACTIVE: bottom insight panel ─── */}
-        {isActive && hasAudit && (
-            <motion.div
-              drag
-              dragControls={panelDragControls}
-              dragListener={false}
-              dragMomentum={false}
-              dragElastic={0.1}
-              dragConstraints={panelConstraintsRef}
-              className="absolute left-0 right-0 bottom-0 z-10 flex justify-center pb-6 px-3 sm:px-5"
-            >
-              <div
-                className="w-full max-w-[520px] rounded-2xl shadow-[0_8px_60px_rgba(0,0,0,0.5)] ring-1 ring-white/[0.08]"
-                style={{
-                  background:
-                    "linear-gradient(135deg, rgba(20,20,20,0.85) 0%, rgba(10,10,10,0.9) 100%)",
-                  backdropFilter: "blur(40px) saturate(1.2)",
-                  WebkitBackdropFilter: "blur(40px) saturate(1.2)",
-                }}
-              >
-                {/* Drag handle */}
-                <div
-                  onPointerDown={(e) => panelDragControls.start(e)}
-                  className="hidden xl:flex items-center justify-center pt-2 pb-0 cursor-grab active:cursor-grabbing select-none"
-                  style={{ touchAction: "none" }}
-                >
-                  <div className="h-1 w-8 rounded-full bg-white/10 transition-colors hover:bg-white/20" />
-                </div>
-                {/* Content area */}
-                <div className="flex items-start gap-3 px-4 pt-4 pb-3 sm:px-5 sm:gap-4 xl:px-6 xl:pt-3 xl:pb-4 xl:gap-5">
-                  {/* Voice orb — audio enhancement layer */}
-                  <VoiceOrb
-                    avatarUrl={meta.avatar}
-                    name={meta.name}
-                    isPlaying={isPlaying}
-                    voiceReady={voiceReady}
-                    userHasPlayed={userHasPlayed}
-                    audioRef={audioRef}
-                    onTogglePlay={togglePlay}
-                    playbackRate={playbackRate}
-                    onCycleSpeed={cycleSpeed}
-                  />
-
-                  {/* Insight text / play prompt */}
-                  <div className="min-w-0 flex-1 pt-0.5">
-                    <AnimatePresence mode="wait">
-                      {showPlayPrompt ? (
-                        <motion.div
-                          key="play-prompt"
-                          initial={{ opacity: 0, x: 10 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          exit={{ opacity: 0, x: -10 }}
-                          transition={{ duration: 0.25 }}
-                          className="flex flex-col"
-                        >
-                          <p className="text-[13px] xl:text-[15px] font-semibold text-white">
-                            Ready to walk you through it
-                          </p>
-                          <p className="mt-1 flex items-center gap-1.5 text-[11px] text-white/30">
-                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                              <path d="M11 5L6 9H2v6h4l5 4V5z" />
-                              <path d="M15.54 8.46a5 5 0 010 7.07" />
-                            </svg>
-                            Turn up your volume
-                          </p>
-                          <button
-                            onClick={togglePlay}
-                            className="mt-3 inline-flex w-fit cursor-pointer items-center gap-2 rounded-full bg-orange-500 px-4 py-1.5 text-[12px] font-semibold text-white transition-all hover:bg-orange-400 active:scale-95"
-                          >
-                            <svg width="10" height="10" viewBox="0 0 14 14" fill="white">
-                              <path d="M4 2v10l8-5-8-5Z" />
-                            </svg>
-                            Play walkthrough
-                          </button>
-                        </motion.div>
-                      ) : (
-                        <motion.div
-                          key={`ch-${activeChapter}`}
-                          initial={{ opacity: 0, x: 10 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          exit={{ opacity: 0, x: -10 }}
-                          transition={{ duration: 0.25 }}
-                        >
-                          <div className="mb-1 flex items-baseline gap-2">
-                            <h3 className="text-[13px] xl:text-[15px] font-semibold leading-tight text-white">
-                              {currentChapter?.title}
-                            </h3>
-                            <span className="shrink-0 text-[10px] tabular-nums font-medium text-white/25">
-                              {activeChapter + 1}/{totalChapters}
-                            </span>
-                          </div>
-                          <p className="text-[12px] xl:text-[13px] leading-relaxed text-white/55">
-                            {currentChapter?.summary}
-                          </p>
-                          {currentChapter?.learnUrl && (
-                            <a
-                              href={currentChapter.learnUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="mt-1 inline-flex items-center gap-1 text-[10px] text-orange-400/60 transition-colors hover:text-orange-400"
-                            >
-                              <svg width="9" height="9" viewBox="0 0 16 16" fill="none" className="shrink-0">
-                                <path d="M6 3H3v10h10v-3M9 2h5v5M14 2L7 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                              </svg>
-                              {currentChapter.learnLabel || "Learn more"}
-                            </a>
-                          )}
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
-
-                  {/* Rating buttons + Results */}
-                  <div className="flex shrink-0 items-center gap-1">
-                    {!showPlayPrompt && audit && (
-                      <>
-                        <button
-                          onClick={() => {
-                            const wasApproved = actionPlan.plan.ratings[activeChapter]?.status === "approved";
-                            track(wasApproved ? "Insight Removed" : "Insight Approved", { chapter: activeChapter, title: currentChapter?.title ?? "", persona: persona! });
-                            actionPlan.rate(activeChapter, "approved");
-                          }}
-                          title={actionPlan.plan.ratings[activeChapter]?.status === "approved" ? "Remove from plan" : "Add to plan"}
-                          className={`flex cursor-pointer h-7 w-7 items-center justify-center rounded-full transition-all ${
-                            actionPlan.plan.ratings[activeChapter]?.status === "approved"
-                              ? "bg-emerald-500 text-white"
-                              : "bg-white/[0.06] text-white/30 hover:bg-emerald-500/20 hover:text-emerald-400"
-                          }`}
-                        >
-                          {actionPlan.plan.ratings[activeChapter]?.status === "approved"
-                            ? <ThumbsUp size={13} fill="currentColor" />
-                            : <ThumbsUp size={13} />
-                          }
-                        </button>
-                      </>
-                    )}
-                    {phase === "done" && (
-                      <button
-                        onClick={() => openCompletion()}
-                        className="cursor-pointer rounded-full bg-orange-500 px-3.5 py-1.5 text-[11px] font-semibold text-white transition-all hover:bg-orange-400 active:scale-95"
-                      >
-                        Results
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Navigation bar — hidden while play prompt is showing */}
-                {!showPlayPrompt && <div className="flex items-center gap-1.5 border-t border-white/[0.05] px-3 py-2 sm:px-4 xl:px-5 xl:py-2.5">
-                  {/* Prev */}
-                  <button
-                    onClick={handlePrev}
-                    disabled={activeChapter === 0 || !chapterHasAudio(activeChapter - 1)}
-                    className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-white/30 transition-all hover:text-white/70 hover:bg-white/5 disabled:opacity-15 disabled:cursor-not-allowed"
-                    title="Previous (←)"
-                  >
-                    <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M9 3L5 7l4 4" />
-                    </svg>
-                  </button>
-
-                  {/* Progress pips */}
-                  <div className="flex flex-1 items-center justify-center gap-1">
-                    {audit.chapters.map((_, i) => {
-                      const hasAudio = chapterHasAudio(i);
-                      const isCurrent = i === activeChapter;
-                      return (
-                        <button
-                          key={i}
-                          onClick={() => handleNavigateChapter(i)}
-                          disabled={!hasAudio}
-                          className={`flex items-center justify-center py-2 ${hasAudio ? "cursor-pointer" : "cursor-not-allowed"}`}
-                        >
-                          <span className={`block rounded-full transition-all duration-500 ${
-                            isCurrent
-                              ? "w-7 h-1 bg-orange-500"
-                              : hasAudio && i < activeChapter
-                                ? "w-1.5 h-1 bg-white/25 hover:bg-white/45"
-                                : hasAudio
-                                  ? "w-1.5 h-1 bg-white/10 hover:bg-white/20"
-                                  : "w-1.5 h-1 bg-white/5 animate-pulse"
-                          }`}
-                          title={hasAudio ? (audit.chapters[i]?.title ?? `Insight ${i + 1}`) : "Loading audio..."}
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Next / Complete */}
-                  {activeChapter === totalChapters - 1 ? (
-                    <button
-                      onClick={() => openCompletion()}
-                      className="flex cursor-pointer items-center gap-1.5 rounded-full bg-orange-500 px-5 py-2 text-[12px] font-semibold text-white transition-all hover:bg-orange-400 hover:scale-[1.03] active:scale-[0.97]"
-                    >
-                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.5">
-                        <path d="M3 8.5l3.5 3.5 6.5-8" strokeLinecap="round" strokeLinejoin="round" />
-                      </svg>
-                      Complete
-                    </button>
-                  ) : (
-                    <button
-                      onClick={handleNext}
-                      disabled={!chapterHasAudio(activeChapter + 1)}
-                      className={`flex items-center gap-1.5 rounded-full px-5 py-2 text-[12px] font-semibold text-white transition-all ${
-                        chapterHasAudio(activeChapter + 1)
-                          ? "cursor-pointer bg-orange-500 hover:bg-orange-400 hover:scale-[1.03] active:scale-[0.97]"
-                          : "bg-white/10 cursor-not-allowed opacity-60"
-                      }`}
-                      title={chapterHasAudio(activeChapter + 1) ? "Next (→)" : "Loading next chapter..."}
-                    >
-                      {!chapterAudioSrcs[activeChapter + 1] && !voiceFailed && !isMuted && !audioRestoreDone
-                        ? (audioWaitExpired ? "Skip" : "Loading...")
-                        : "Next"}
-                      <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2">
-                        <path d="M5 3l4 4-4 4" />
-                      </svg>
-                    </button>
-                  )}
-                </div>}
-              </div>
-            </motion.div>
-        )}
-
-      </div>
-
-      {/* Voice failed notice */}
-      {voiceFailed && !voiceReady && isActive && hasAudit && (
-        <div className="absolute bottom-20 left-1/2 z-20 -translate-x-1/2">
-          <p className="rounded-full bg-neutral-900/90 px-4 py-2 text-xs text-neutral-400 shadow-lg ring-1 ring-white/5 backdrop-blur-sm">
-            Voice unavailable — use controls to navigate
-          </p>
         </div>
-      )}
+
+        {/* ─── Insights sidebar: always-visible list of improvements ─── */}
+        {showHeader && (
+          <InsightsSidebar
+            personaName={meta.name}
+            personaTitle={meta.title}
+            personaAvatar={meta.avatar}
+            audit={audit}
+            loadingText={`${meta.name} is writing up the improvements…`}
+            activeChapter={activeChapter}
+            onSelect={handleSelectChapter}
+            ratings={actionPlan.plan.ratings}
+            onToggleApproved={(i) => {
+              const wasApproved = actionPlan.plan.ratings[i]?.status === "approved";
+              track(wasApproved ? "Insight Removed" : "Insight Approved", { chapter: i, title: audit?.chapters[i]?.title ?? "", persona: persona! });
+              actionPlan.rate(i, "approved");
+            }}
+            chapterHasAudio={chapterHasAudio}
+            voiceFailed={voiceFailed && !voiceReady}
+            isPlaying={isPlaying}
+            isWalkthrough={listenMode === "walkthrough"}
+            playbackRate={playbackRate}
+            onPlayChapter={handlePlayChapter}
+            onPlayWalkthrough={handlePlayWalkthrough}
+            onCycleSpeed={cycleSpeed}
+          />
+        )}
+      </div>
 
       {/* Action Plan panel */}
       {audit && (
@@ -1414,7 +1092,7 @@ function AuditContent() {
           score={audit.overallScore}
           actionPlan={actionPlan}
           onSeek={(i) => {
-            handleNavigateChapter(i);
+            handleSelectChapter(i);
             setActionPlanOpen(false);
           }}
         />

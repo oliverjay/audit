@@ -44,6 +44,14 @@ export function TheatrePlayer({
     }
   }, [screenshotUrl]);
 
+  // The image can finish loading before the reset above runs (e.g. when the
+  // player mounts straight into zoomed mode with a cached screenshot), in
+  // which case onLoad never flips imgLoaded back — check it directly.
+  useEffect(() => {
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) setImgLoaded(true);
+  }, [screenshotUrl, zoomed]);
+
   // Capture preview image rect right before zooming
   useEffect(() => {
     if (zoomed && !prevZoomed.current) {
@@ -164,7 +172,7 @@ export function TheatrePlayer({
               {!zoomed && (
                 <motion.div
                   ref={previewRef}
-                  className="absolute inset-0 flex items-center justify-center"
+                  className="absolute inset-0 flex items-center justify-center [container-type:size]"
                   initial={false}
                   exit={{
                     opacity: 0,
@@ -176,7 +184,7 @@ export function TheatrePlayer({
                     <img
                       src={screenshotUrl}
                       alt={`Screenshot of ${url}`}
-                      className="max-h-[72vh] w-auto max-w-[88vw] rounded-xl shadow-2xl shadow-black/40 ring-1 ring-white/[0.06] select-none pointer-events-none"
+                      className="max-h-[82cqh] w-auto max-w-[88cqw] rounded-xl shadow-2xl shadow-black/40 ring-1 ring-white/[0.06] select-none pointer-events-none"
                       style={{ objectFit: "contain" }}
                       draggable={false}
                       onLoad={handleImgLoad}
