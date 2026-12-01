@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { scrapeUrl } from "@/lib/firecrawl";
-import { analyzeWithGemini, analyzeWithOpenAI } from "@/lib/gemini";
+import { analyzeSite } from "@/lib/gemini";
 import { splitScriptByChapters, generateBuffer } from "@/lib/elevenlabs";
 import { supabaseServer, supabaseEnabled } from "@/lib/supabase";
 import { readScrapeCache, writeScrapeCache, type ScrapePayload } from "@/lib/scrape-cache";
@@ -372,11 +372,8 @@ export async function POST(req: NextRequest) {
 
         let audit;
         try {
-          const useOpenAI = config.model.startsWith("gpt-");
-          console.log(`[analyze] Analyzing with ${useOpenAI ? config.model : "Gemini"} (${persona})...`);
-          audit = useOpenAI
-            ? await analyzeWithOpenAI(markdown, html, persona, screenshot, elementPositions)
-            : await analyzeWithGemini(markdown, html, persona, screenshot, elementPositions);
+          console.log(`[analyze] Analyzing with ${config.model} (${persona})...`);
+          audit = await analyzeSite(markdown, html, persona, screenshot, elementPositions);
 
           // Fire TTS for chapter 0 immediately — runs in parallel with
           // audit event serialisation, Supabase insert, and network flush.

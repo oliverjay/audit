@@ -531,3 +531,26 @@ export async function analyzeWithOpenAI(
 
   return postProcessAudit(audit, elementPositions, hasPositions);
 }
+
+/**
+ * Run the audit with the configured provider, falling back to the other one
+ * if it fails (e.g. Gemini prepaid credits depleted, quota or outage).
+ */
+export async function analyzeSite(
+  markdown: string,
+  html: string,
+  persona: Persona,
+  screenshotUrl?: string | null,
+  elementPositions?: ElementPosition[],
+): Promise<AuditResult> {
+  const providers = config.model.startsWith("gpt-")
+    ? [{ name: "OpenAI", run: analyzeWithOpenAI }, { name: "Gemini", run: analyzeWithGemini }]
+    : [{ name: "Gemini", run: analyzeWithGemini }, { name: "OpenAI", run: analyzeWithOpenAI }];
+
+  try {
+    return await providers[0].run(markdown, html, persona, screenshotUrl, elementPositions);
+  } catch (primaryErr) {
+    console.warn(`[analyze] ${providers[0].name} failed, falling back to ${providers[1].name}:`, primaryErr);
+    return await providers[1].run(markdown, html, persona, screenshotUrl, elementPositions);
+  }
+}

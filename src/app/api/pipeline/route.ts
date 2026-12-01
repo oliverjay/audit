@@ -421,7 +421,7 @@ async function processAuditsInBackground(
 ) {
   try {
     const { scrapeUrl } = await import("@/lib/firecrawl");
-    const { analyzeWithGemini } = await import("@/lib/gemini");
+    const { analyzeSite } = await import("@/lib/gemini");
     const { splitScriptByChapters, generateBuffer } = await import("@/lib/elevenlabs");
 
     const SCRAPE_DELAY = 3000;
@@ -481,7 +481,7 @@ async function processAuditsInBackground(
         for (const persona of ALL_PERSONAS) {
           console.log(`[audit] ${lead.id} — ${hostname} — ${persona}: analyzing...`);
 
-          const audit = await analyzeWithGemini(
+          const audit = await analyzeSite(
             scrapeData.markdown,
             scrapeData.html,
             persona,

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import OpenAI from "openai";
 import type { AuditResult, Persona } from "@/lib/config";
 
 // In-memory cache: survives across requests within the same server process.
@@ -33,7 +34,8 @@ export async function POST(req: NextRequest) {
   }
 
   const apiKey = process.env.GOOGLE_AI_API_KEY;
-  if (!apiKey) {
+  const openaiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey && !openaiKey) {
     return NextResponse.json({ error: "AI API key not configured" }, { status: 500 });
   }
 
@@ -77,15 +79,44 @@ ${hotspotList}
 CHAPTER TITLES (for ordering reference):
 ${chapterList}`;
 
-  try {
-    const genAI = new GoogleGenerativeAI(apiKey);
+  async function generateWithGemini(): Promise<string> {
+    const genAI = new GoogleGenerativeAI(apiKey!);
     const model = genAI.getGenerativeModel({
       model: "gemini-2.5-flash",
       systemInstruction: systemPrompt,
     });
-
     const result = await model.generateContent(userMessage);
-    const prompt = result.response.text().trim();
+    return result.response.text().trim();
+  }
+
+  async function generateWithOpenAI(): Promise<string> {
+    const openai = new OpenAI({ apiKey: openaiKey });
+    const response = await openai.chat.completions.create({
+      model: "gpt-5-mini",
+      reasoning_effort: "low",
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userMessage },
+      ],
+    });
+    const text = response.choices[0]?.message?.content?.trim();
+    if (!text) throw new Error("gpt-5-mini returned an empty response");
+    return text;
+  }
+
+  try {
+    let prompt: string;
+    if (!apiKey) {
+      prompt = await generateWithOpenAI();
+    } else {
+      try {
+        prompt = await generateWithGemini();
+      } catch (geminiErr) {
+        if (!openaiKey) throw geminiErr;
+        console.warn("[redesign-prompt] Gemini failed, falling back to OpenAI:", geminiErr);
+        prompt = await generateWithOpenAI();
+      }
+    }
 
     promptCache.set(cacheKey, prompt);
     console.log("[redesign-prompt] Generated and cached for", cacheKey, "\n", prompt);
