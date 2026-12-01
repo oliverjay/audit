@@ -43,7 +43,7 @@ async function main() {
 
   // Dynamic imports so env vars are set first
   const { scrapeUrl } = await import("../src/lib/firecrawl");
-  const { analyzeWithGemini, extractHtmlStructure, formatElementPositions } = await import("../src/lib/gemini");
+  const { analyzeSite, extractHtmlStructure, formatElementPositions } = await import("../src/lib/gemini");
 
   const allSites: string[] = (await import("../test/sites.json", { with: { type: "json" } })).default;
   const filterHosts = sitesFlag?.split(",").map((s) => s.trim().toLowerCase());
@@ -131,7 +131,7 @@ async function main() {
 
     console.log(`  [gemini] Analyzing with ${persona}...`);
     try {
-      const audit = await analyzeWithGemini(
+      const audit = await analyzeSite(
         scrapeData.markdown,
         scrapeData.html,
         persona,

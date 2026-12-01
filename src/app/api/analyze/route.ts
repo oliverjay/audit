@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { scrapeUrl } from "@/lib/firecrawl";
 import { analyzeSite } from "@/lib/gemini";
 import { splitScriptByChapters, generateBuffer } from "@/lib/elevenlabs";
-import { supabaseServer, supabaseEnabled } from "@/lib/supabase";
+import { supabaseServer, supabaseEnabled, updateAuditRow } from "@/lib/supabase";
 import { readScrapeCache, writeScrapeCache, type ScrapePayload } from "@/lib/scrape-cache";
 import { config, type Persona } from "@/lib/config";
 import type { AuditResult } from "@/lib/config";
@@ -109,10 +109,7 @@ async function uploadAuditAssets(
     }
 
     if (Object.keys(updates).length > 0) {
-      const { error: updateErr } = await supabaseServer
-        .from("audits")
-        .update(updates)
-        .eq("id", auditId);
+      const updateErr = await updateAuditRow(auditId, updates);
       if (updateErr) console.warn("[supabase] asset path update error:", updateErr.message);
       else console.log(`[supabase] Updated assets for ${auditId} (${chapterBuffers.length} chapters)`);
     }

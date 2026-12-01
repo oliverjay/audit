@@ -38,3 +38,23 @@ export const supabase = makeProxy(getSupabase, "client");
 export const supabaseServer = makeProxy(getSupabaseServer, "server");
 
 export const supabaseEnabled = !!process.env.NEXT_PUBLIC_SUPABASE_URL && !!process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+/**
+ * Update an audit row. If the live database is missing the optional
+ * `audio_chapters` column (see supabase/schema.sql), retry without it so
+ * screenshot_path / audio_path still get saved.
+ */
+export async function updateAuditRow(
+  auditId: string,
+  updates: Record<string, string | number>,
+): Promise<{ message: string } | null> {
+  const { error } = await supabaseServer.from("audits").update(updates).eq("id", auditId);
+  if (!error || !("audio_chapters" in updates) || !error.message.includes("audio_chapters")) {
+    return error;
+  }
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { audio_chapters, ...rest } = updates;
+  if (Object.keys(rest).length === 0) return null;
+  const { error: retryError } = await supabaseServer.from("audits").update(rest).eq("id", auditId);
+  return retryError;
+}

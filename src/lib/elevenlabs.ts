@@ -6,7 +6,9 @@ const openai = new OpenAI({ apiKey: config.env.openai });
 const INWORLD_API_URL = "https://api.inworld.ai/tts/v1/voice";
 const INWORLD_MODEL = "inworld-tts-1.5-max";
 
-const inworldEnabled = !!config.env.inworld;
+// Turned off for the life of the process if Inworld rejects the key
+// (401/403), so a dead key costs one failed call instead of one per chapter.
+let inworldEnabled = !!config.env.inworld;
 
 /**
  * Split a script containing [CHAPTER:N] markers into per-chapter text segments.
@@ -79,6 +81,10 @@ async function inworldGenerate(text: string, persona: Persona): Promise<Buffer> 
 
   if (!res.ok) {
     const body = await res.text().catch(() => "");
+    if (res.status === 401 || res.status === 403) {
+      inworldEnabled = false;
+      console.warn(`[tts] Inworld rejected the API key (${res.status}); using OpenAI TTS from now on`);
+    }
     throw new Error(`Inworld TTS ${res.status}: ${body}`);
   }
 

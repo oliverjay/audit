@@ -28,7 +28,7 @@ async function main() {
   const sitesFilter = args.find((a) => a.startsWith("--sites="))?.split("=")[1]?.split(",");
   const persona = (args.find((a) => a.startsWith("--persona="))?.split("=")[1] || "ux") as "ux" | "cro" | "roast";
 
-  const { analyzeWithGemini } = await import("../src/lib/gemini");
+  const { analyzeSite } = await import("../src/lib/gemini");
 
   if (!existsSync(FIXTURES_DIR)) {
     console.error("No fixtures directory. Run: npm run capture");
@@ -65,7 +65,7 @@ async function main() {
     console.log(`  [replay] Calling Gemini with ${scrape.elementPositions?.length ?? 0} positions...`);
 
     try {
-      const newAudit = await analyzeWithGemini(
+      const newAudit = await analyzeSite(
         scrape.markdown,
         scrape.html,
         persona,

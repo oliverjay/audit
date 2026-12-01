@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { supabaseServer, supabaseEnabled } from "@/lib/supabase";
+import { supabaseServer, supabaseEnabled, updateAuditRow } from "@/lib/supabase";
 
 async function checkAuth(): Promise<boolean> {
   try {
@@ -402,10 +402,8 @@ async function generateAndUploadAudio(
   );
 
   if (uploadResults.every(Boolean)) {
-    await supabaseServer
-      .from("audits")
-      .update({ audio_path: `audio/${auditId}`, audio_chapters: chapterBuffers.length })
-      .eq("id", auditId);
+    const updateErr = await updateAuditRow(auditId, { audio_path: `audio/${auditId}`, audio_chapters: chapterBuffers.length });
+    if (updateErr) console.warn(`[tts] ${auditId} audio path update error:`, updateErr.message);
     console.log(`[tts] ${auditId} (${persona}): ${chapterBuffers.length} chapters uploaded`);
   }
 }

@@ -3,6 +3,7 @@ import OpenAI from "openai";
 import { config, type Persona, type AuditResult } from "./config";
 import type { ElementPosition } from "./firecrawl";
 import { formatReferencesForPrompt, referenceMap } from "./references";
+import { withProviderFallback } from "./llm";
 
 const genAI = new GoogleGenerativeAI(config.env.google);
 const openai = new OpenAI({ apiKey: config.env.openai });
@@ -536,21 +537,16 @@ export async function analyzeWithOpenAI(
  * Run the audit with the configured provider, falling back to the other one
  * if it fails (e.g. Gemini prepaid credits depleted, quota or outage).
  */
-export async function analyzeSite(
+export function analyzeSite(
   markdown: string,
   html: string,
   persona: Persona,
   screenshotUrl?: string | null,
   elementPositions?: ElementPosition[],
 ): Promise<AuditResult> {
-  const providers = config.model.startsWith("gpt-")
-    ? [{ name: "OpenAI", run: analyzeWithOpenAI }, { name: "Gemini", run: analyzeWithGemini }]
-    : [{ name: "Gemini", run: analyzeWithGemini }, { name: "OpenAI", run: analyzeWithOpenAI }];
-
-  try {
-    return await providers[0].run(markdown, html, persona, screenshotUrl, elementPositions);
-  } catch (primaryErr) {
-    console.warn(`[analyze] ${providers[0].name} failed, falling back to ${providers[1].name}:`, primaryErr);
-    return await providers[1].run(markdown, html, persona, screenshotUrl, elementPositions);
-  }
+  return withProviderFallback(
+    "analyze",
+    () => analyzeWithGemini(markdown, html, persona, screenshotUrl, elementPositions),
+    () => analyzeWithOpenAI(markdown, html, persona, screenshotUrl, elementPositions),
+  );
 }

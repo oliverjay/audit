@@ -20,7 +20,8 @@ export const config = {
     cro: "Speak with confident energy and authority — like a top CRO consultant presenting findings to a boardroom. Be crisp, data-driven, and persuasive. Emphasise numbers and impact. Sound like someone who's seen hundreds of funnels and knows exactly what converts.",
     roast: "Speak with dry wit, sarcasm, and comedic timing — like a sharp stand-up comedian roasting a website. Be brutally honest but entertaining. Use dramatic pauses before punchlines. Sound amused and slightly incredulous at bad design choices.",
   },
-  model: "gemini-2.5-flash" as "gpt-5-mini" | "gemini-2.5-flash",
+  // Primary text model; the other provider is used as a fallback (see lib/llm.ts).
+  model: "gpt-5-mini" as "gpt-5-mini" | "gemini-2.5-flash",
 } as const;
 
 export type Persona = "ux" | "cro" | "roast";

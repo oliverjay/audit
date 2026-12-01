@@ -131,7 +131,7 @@ async function generateAndUploadAudio(
 async function generateAuditForLead(
   lead: PipelineLead,
   scrapeUrl: typeof import("../../src/lib/firecrawl").scrapeUrl,
-  analyzeWithGemini: typeof import("../../src/lib/gemini").analyzeWithGemini,
+  analyzeSite: typeof import("../../src/lib/gemini").analyzeSite,
   supabase: ReturnType<typeof import("../../src/lib/supabase").getSupabaseServer>,
 ): Promise<void> {
   if (!lead.website) {
@@ -199,7 +199,7 @@ async function generateAuditForLead(
     for (const persona of ALL_PERSONAS) {
       console.log(`  [${lead.id}] Analyzing with Gemini (${persona})...`);
 
-      const audit = await analyzeWithGemini(
+      const audit = await analyzeSite(
         scrapeData.markdown,
         scrapeData.html,
         persona,
@@ -298,7 +298,7 @@ async function main() {
 
   // Dynamic imports after env is loaded
   const { scrapeUrl } = await import("../../src/lib/firecrawl");
-  const { analyzeWithGemini } = await import("../../src/lib/gemini");
+  const { analyzeSite } = await import("../../src/lib/gemini");
   const { getSupabaseServer } = await import("../../src/lib/supabase");
   const supabase = getSupabaseServer();
 
@@ -307,7 +307,7 @@ async function main() {
 
   for (const lead of leads) {
     try {
-      await generateAuditForLead(lead, scrapeUrl, analyzeWithGemini, supabase);
+      await generateAuditForLead(lead, scrapeUrl, analyzeSite, supabase);
       success++;
     } catch (err) {
       console.error(`  [${lead.id}] Unexpected error:`, err);

@@ -36,6 +36,10 @@ create table if not exists audits (
   created_at timestamptz default now()
 );
 
+-- Number of per-chapter audio files (audio/{id}/ch{n}.mp3). Optional: the
+-- app falls back to result.chapters.length when this column is missing.
+alter table audits add column if not exists audio_chapters int;
+
 create index if not exists idx_audits_url_persona on audits (url, persona);
 create index if not exists idx_audits_created on audits (created_at desc);
 
